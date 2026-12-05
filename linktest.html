@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pass the Bomb: sound link test</title>
+<style>
+:root{--bg:#14110f;--fg:#f3e9dc;--dim:#9b8f80;--hot:#ff5a1f;--ok:#7bd88f;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:14px;max-width:720px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}h1 b{color:var(--hot)}p{color:var(--dim);margin:4px 0 12px}
+button{font:inherit;background:var(--hot);color:#000;border:0;border-radius:10px;padding:12px 16px;font-weight:700;cursor:pointer}
+button.s{background:#2a2420;color:var(--fg)}button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.ids button{width:44px;height:44px;padding:0;border:3px solid transparent;color:#000}
+.ids button.on{border-color:var(--fg)}
+select,input{font:inherit;background:#2a2420;color:var(--fg);border:1px solid #3a322c;border-radius:8px;padding:8px}
+#meter{height:10px;background:#2a2420;border-radius:5px;overflow:hidden;flex:1;min-width:120px}#meter i{display:block;height:100%;width:0;background:var(--ok)}
+.card{background:#1d1916;border:1px solid #2e2722;border-radius:12px;padding:12px;margin:10px 0}
+#log{height:180px;overflow:auto;font-size:12px;white-space:pre-wrap;color:var(--dim)}
+.big{font-size:28px;font-weight:700}.ok{color:var(--ok)}.bad{color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #2e2722;padding:4px;text-align:left}
+</style>
+</head>
+<body>
+<h1>Pass the <b>Bomb</b>: sound link test</h1>
+<p>Open this page on two devices. Give each a different colour. On one device, pick the other's colour as the target and press <b>Run 20 throws</b>. The other device answers automatically. It works offline once loaded.</p>
+
+<div class="card" id="setup">
+  <button id="start">Start (allow microphone)</button>
+  <p id="secure"></p>
+</div>
+
+<div id="main" hidden>
+  <div class="card">
+    <div>My colour:</div><div class="row ids" id="me"></div>
+    <div>Throw to:</div><div class="row ids" id="to"></div>
+    <div class="row">Speed <select id="sym"><option value="0.08">80 ms (safe)</option><option value="0.06">60 ms</option><option value="0.05">50 ms (fast)</option></select>
+      Volume <input id="vol" type="range" min="0.05" max="1" step="0.05" value="0.7"></div>
+    <div class="row">Place <input id="place" placeholder="e.g. hostel room, 1 m, fan on" style="flex:1"></div>
+    <div class="row">Mic <div id="meter"><i></i></div> <span id="db">-</span></div>
+    <div class="row"><button id="run">Run 20 throws</button><button class="s" id="one">Single throw</button><button class="s" id="copy">Copy results</button></div>
+  </div>
+  <div class="card">
+    <div class="row"><div>Success (first try)<div class="big" id="r1">-</div></div><div>Success (≤3 tries)<div class="big" id="r3">-</div></div><div>Median handoff<div class="big" id="rt">-</div></div></div>
+    <div class="row" style="color:var(--dim)">Heard for me: <span id="cMine">0</span> · overheard (for others): <span id="cOther">0</span></div>
+  </div>
+  <div class="card"><table id="hist"><tr><th>place</th><th>speed</th><th>vol</th><th>1st try</th><th>≤3 tries</th><th>median</th></tr></table></div>
+  <div class="card" id="log"></div>
+</div>
+
+<script>/* Pass the Bomb sound modem: tiny MFSK over speaker -> mic.
+ * Packet = 4 preamble symbols + 10 data symbols (4 bytes + CRC8, 4 bits per symbol).
+ * Even symbols use band A, odd symbols use band B, so a room echo of the previous
+ * symbol lands in the other band and cannot be mistaken for the current one. */
+(function (root) {
+  'use strict';
+  var PRE = [15, 0, 15, 0];          // preamble nibbles (A15, B0, A15, B0)
+  var NSYM = 14;                      // 4 preamble + 10 data symbols
+
+  function crc8(b) {                  // CRC-8, poly 0x07
+    var c = 0;
+    for (var i = 0; i < b.length; i++) {
+      c ^= b[i];
+      for (var j = 0; j < 8; j++) c = c & 0x80 ? ((c << 1) ^ 7) & 255 : (c << 1) & 255;
+    }
+    return c;
+  }
+
+  function cfg(sr, o) {
+    o = o || {};
+    var sym = o.sym || 0.08;          // symbol length in seconds
+    var sp = 5 / sym;                 // tone spacing (Hz), a multiple of 1/symbol
+    var a0 = o.base || 1500;
+    var N = Math.round(sr * sym);
+    var fa = [], fb = [];
+    for (var i = 0; i < 16; i++) { fa.push(a0 + i * sp); fb.push(a0 + (17 + i) * sp); }
+    return { sr: sr, sym: sym, N: N, H: Math.round(N / 4), W: Math.round(N * 0.7), fa: fa, fb: fb };
+  }
+
+  function nibbles(bytes) {
+    var d = bytes.concat([crc8(bytes)]), n = PRE.slice();
+    d.forEach(function (x) { n.push(x >> 4, x & 15); });
+    return n;
+  }
+
+  // bytes: array of 4 numbers 0..255 -> Float32Array of samples
+  function encode(bytes, sr, o) {
+    var c = cfg(sr, o), n = nibbles(bytes), out = new Float32Array(c.N * NSYM);
+    var R = Math.round(sr * 0.004);   // 4 ms fade in/out to avoid clicks
+    n.forEach(function (v, k) {
+      var f = (k % 2 ? c.fb : c.fa)[v], w = 2 * Math.PI * f / sr, off = k * c.N;
+      for (var i = 0; i < c.N; i++) {
+        var g = i < R ? i / R : i > c.N - R ? (c.N - i) / R : 1;
+        out[off + i] = 0.9 * g * Math.sin(w * i);
+      }
+    });
+    return out;
+  }
+
+  function goertzel(buf, start, len, f, sr) {
+    var w = 2 * Math.PI * f / sr, k = 2 * Math.cos(w), s1 = 0, s2 = 0;
+    for (var i = 0; i < len; i++) { var s = buf[start + i] + k * s1 - s2; s2 = s1; s1 = s; }
+    return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - k * s1 * s2)) / len;
+  }
+
+  function best(buf, start, len, fs, sr) {
+    var m = fs.map(function (f) { return goertzel(buf, start, len, f, sr); });
+    var i1 = 0;
+    for (var i = 1; i < 16; i++) if (m[i] > m[i1]) i1 = i;
+    var m2 = 0;
+    for (i = 0; i < 16; i++) if (i !== i1 && m[i] > m2) m2 = m[i];
+    return { i: i1, r: m[i1] / (m2 + 1e-9), e: m[i1] };
+  }
+
+  // Streaming decoder. push() raw mic samples; onPacket({bytes, q}) fires on a valid CRC.
+  function Decoder(sr, o, onPacket) {
+    var c = cfg(sr, o), cap = c.N * (NSYM + 2) * 2;
+    var buf = new Float32Array(cap), fill = 0, since = 0, recs = [], cool = 0;
+    var minR = (o && o.minRatio) || 1.6;
+    this.cfg = c;
+    this.level = 0;
+    this.reset = function () { fill = 0; since = 0; recs = []; cool = 0; };
+    this.push = function (x) {
+      for (var i = 0; i < x.length; i++) {
+        if (fill === cap) { buf.copyWithin(0, cap / 2); fill = cap / 2; }
+        buf[fill++] = x[i];
+        this.level = this.level * 0.9995 + Math.abs(x[i]) * 0.0005;
+        if (++since >= c.H && fill >= c.W) { since = 0; step(fill - c.W); }
+      }
+    };
+    function step(st) {
+      recs.push({ a: best(buf, st, c.W, c.fa, sr), b: best(buf, st, c.W, c.fb, sr) });
+      var L = 4 * (NSYM - 1) + 1;
+      if (recs.length > L + 8) recs.shift();
+      if (cool > 0) { cool--; return; }
+      if (recs.length < L) return;
+      var s = recs.length - L, q = 0;
+      for (var k = 0; k < 4; k++) {
+        var r = recs[s + 4 * k][k % 2 ? 'b' : 'a'];
+        if (r.i !== PRE[k] || r.r < minR) return;
+        q += r.r;
+      }
+      var nb = [];
+      for (k = 4; k < NSYM; k++) { var d = recs[s + 4 * k][k % 2 ? 'b' : 'a']; nb.push(d.i); q += d.r; }
+      var bytes = [];
+      for (k = 0; k < 10; k += 2) bytes.push((nb[k] << 4) | nb[k + 1]);
+      if (crc8(bytes.slice(0, 4)) !== bytes[4]) return;
+      cool = 4 * NSYM;                 // ignore the tail of this packet
+      onPacket({ bytes: bytes.slice(0, 4), q: q / NSYM });
+    }
+  }
+
+  // Message helpers: type(2) from(3) to(3) | hop | fuse(0.1 s units) | game id
+  var T = { THROW: 0, ACK: 1, JOIN: 2, BOOM: 3 };
+  function pack(m) { return [((m.t & 3) << 6) | ((m.from & 7) << 3) | (m.to & 7), m.hop & 255, m.fuse & 255, m.gid & 255]; }
+  function unpack(b) { return { t: b[0] >> 6, from: (b[0] >> 3) & 7, to: b[0] & 7, hop: b[1], fuse: b[2], gid: b[3] }; }
+
+  var M = { encode: encode, Decoder: Decoder, crc8: crc8, cfg: cfg, pack: pack, unpack: unpack, T: T, NSYM: NSYM };
+  if (typeof module !== 'undefined' && module.exports) module.exports = M; else root.Modem = M;
+})(this);
+</script>
+<script>
+(function(){
+'use strict';
+var COLS=['#ff5a1f','#ffd23f','#7bd88f','#3fc1ff','#b388ff','#ff7eb6','#f3e9dc','#8d6e63'];
+var NAMES=['Orange','Yellow','Green','Blue','Violet','Pink','White','Brown'];
+var $=function(id){return document.getElementById(id)};
+var ctx,dec,me=+(localStorage.ptbMe||Math.floor(Math.random()*8)),to=(me+1)%8,txBusy=false,mute=0,waiters=[],runs=[],cMine=0,cOther=0;
+var GID=0x5b;
+$('secure').textContent=window.isSecureContext?'':'Warning: page is not on https or localhost, so the browser may block the microphone.';
+function log(s){var l=$('log');l.textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+l.textContent.slice(0,6000)}
+function ids(el,get,set){el.innerHTML='';COLS.forEach(function(c,i){var b=document.createElement('button');b.style.background=c;b.title=NAMES[i];b.className=get()===i?'on':'';b.onclick=function(){set(i);draw()};el.appendChild(b)})}
+function draw(){ids($('me'),function(){return me},function(i){me=i;localStorage.ptbMe=i;if(to===i)to=(i+1)%8});ids($('to'),function(){return to},function(i){if(i!==me)to=i})}
+function sym(){return +$('sym').value}
+function mkDec(){dec=new Modem.Decoder(ctx.sampleRate,{sym:sym()},onPacket)}
+$('sym').onchange=mkDec;
+
+$('start').onclick=async function(){
+  try{
+    if(navigator.audioSession)try{navigator.audioSession.type='play-and-record'}catch(e){}
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    var st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    await ctx.resume();
+    var src=ctx.createMediaStreamSource(st),sp=ctx.createScriptProcessor(4096,1,1),z=ctx.createGain();z.gain.value=0;
+    src.connect(sp);sp.connect(z);z.connect(ctx.destination);
+    mkDec();
+    sp.onaudioprocess=function(e){var x=e.inputBuffer.getChannelData(0);
+      if(txBusy||performance.now()<mute){return}
+      dec.push(x);var lv=dec.level;$('meter').firstChild.style.width=Math.min(100,lv*800)+'%';$('db').textContent=(20*Math.log10(lv+1e-6)).toFixed(0)+' dBFS'};
+    $('setup').hidden=true;$('main').hidden=false;draw();
+    log('Ready. Sample rate '+ctx.sampleRate+' Hz. I am '+NAMES[me]+'.');
+  }catch(e){$('secure').textContent='Microphone failed: '+e.message}
+};
+
+function send(m){return new Promise(function(res){
+  var s=Modem.encode(Modem.pack(m),ctx.sampleRate,{sym:sym()}),b=ctx.createBuffer(1,s.length,ctx.sampleRate);b.getChannelData(0).set(s);
+  var n=ctx.createBufferSource(),g=ctx.createGain();g.gain.value=+$('vol').value;n.buffer=b;n.connect(g);g.connect(ctx.destination);
+  txBusy=true;n.onended=function(){txBusy=false;mute=performance.now()+120;dec.reset();res()};n.start();
+})}
+
+function onPacket(p){
+  var m=Modem.unpack(p.bytes);if(m.gid!==GID||m.from===me)return;
+  if(m.to!==me){cOther++;$('cOther').textContent=cOther;log('overheard '+['THROW','ACK','JOIN','BOOM'][m.t]+' '+NAMES[m.from]+' > '+NAMES[m.to]+' hop '+m.hop);return}
+  cMine++;$('cMine').textContent=cMine;
+  if(m.t===Modem.T.THROW){log('caught throw from '+NAMES[m.from]+' hop '+m.hop+' (quality '+p.q.toFixed(1)+'), sending ACK');
+    setTimeout(function(){send({t:Modem.T.ACK,from:me,to:m.from,hop:m.hop,fuse:m.fuse,gid:GID})},60)}
+  if(m.t===Modem.T.ACK){log('ACK from '+NAMES[m.from]+' hop '+m.hop);waiters=waiters.filter(function(w){if(w.from===m.from&&w.hop===m.hop){w.res(true);return false}return true})}
+}
+function waitAck(from,hop,ms){return new Promise(function(res){var w={from:from,hop:hop,res:res};waiters.push(w);setTimeout(function(){if(waiters.indexOf(w)>=0){waiters.splice(waiters.indexOf(w),1);res(false)}},ms)})}
+
+async function throwOnce(hop){ // returns {tries, ms} or null
+  var t0=performance.now(),pkt=sym()*Modem.NSYM*1000;
+  for(var k=1;k<=3;k++){
+    await send({t:Modem.T.THROW,from:me,to:to,hop:hop,fuse:100,gid:GID});
+    if(await waitAck(to,hop,pkt+900))return{tries:k,ms:Math.round(performance.now()-t0)};
+    log('no ACK, retry '+k);
+  }
+  return null;
+}
+var hopN=Math.floor(Math.random()*200);
+$('one').onclick=async function(){var r=await throwOnce(hopN++&255);log(r?'HANDOFF OK in '+r.ms+' ms ('+r.tries+' tries)':'HANDOFF FAILED')};
+$('run').onclick=async function(){
+  $('run').disabled=$('one').disabled=true;var res=[];
+  for(var i=0;i<20;i++){var r=await throwOnce(hopN++&255);res.push(r);show(res);await new Promise(function(z){setTimeout(z,300)})}
+  var s=show(res);s.place=$('place').value||'(unlabelled)';s.speed_ms=sym()*1000;s.vol=+$('vol').value;s.sr=ctx.sampleRate;s.ua=navigator.userAgent;s.at=new Date().toISOString();s.raw=res;
+  runs.push(s);var h=JSON.parse(localStorage.ptbRuns||'[]');h.push(s);localStorage.ptbRuns=JSON.stringify(h);hist();
+  $('run').disabled=$('one').disabled=false;
+};
+function show(res){var n=res.length,f=res.filter(function(r){return r&&r.tries===1}).length,a=res.filter(Boolean),ms=a.map(function(r){return r.ms}).sort(function(x,y){return x-y});
+  var s={n:n,first_try:f,within3:a.length,median_ms:ms.length?ms[ms.length>>1]:null};
+  $('r1').textContent=f+'/'+n;$('r3').textContent=a.length+'/'+n;$('rt').textContent=s.median_ms?(s.median_ms/1000).toFixed(1)+' s':'-';
+  $('r1').className='big '+(f/n>=.8?'ok':'bad');$('r3').className='big '+(a.length/n>=.8?'ok':'bad');return s}
+function hist(){var h=JSON.parse(localStorage.ptbRuns||'[]'),t=$('hist');while(t.rows.length>1)t.deleteRow(1);
+  h.slice(-12).forEach(function(s){var r=t.insertRow();[s.place,s.speed_ms+' ms',s.vol,s.first_try+'/'+s.n,s.within3+'/'+s.n,s.median_ms?(s.median_ms/1000).toFixed(1)+' s':'-'].forEach(function(v){r.insertCell().textContent=v})})}
+$('copy').onclick=function(){var t=localStorage.ptbRuns||'[]';(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){log('Results copied. Paste them to Claude.')},function(){prompt('Copy these results:',t)})};
+hist();
+})();
+</script>
+</body>
+</html>

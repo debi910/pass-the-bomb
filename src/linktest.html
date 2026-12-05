@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pass the Bomb: sound link test</title>
+<style>
+:root{--bg:#14110f;--fg:#f3e9dc;--dim:#9b8f80;--hot:#ff5a1f;--ok:#7bd88f;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:14px;max-width:720px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}h1 b{color:var(--hot)}p{color:var(--dim);margin:4px 0 12px}
+button{font:inherit;background:var(--hot);color:#000;border:0;border-radius:10px;padding:12px 16px;font-weight:700;cursor:pointer}
+button.s{background:#2a2420;color:var(--fg)}button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.ids button{width:44px;height:44px;padding:0;border:3px solid transparent;color:#000}
+.ids button.on{border-color:var(--fg)}
+select,input{font:inherit;background:#2a2420;color:var(--fg);border:1px solid #3a322c;border-radius:8px;padding:8px}
+#meter{height:10px;background:#2a2420;border-radius:5px;overflow:hidden;flex:1;min-width:120px}#meter i{display:block;height:100%;width:0;background:var(--ok)}
+.card{background:#1d1916;border:1px solid #2e2722;border-radius:12px;padding:12px;margin:10px 0}
+#log{height:180px;overflow:auto;font-size:12px;white-space:pre-wrap;color:var(--dim)}
+.big{font-size:28px;font-weight:700}.ok{color:var(--ok)}.bad{color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #2e2722;padding:4px;text-align:left}
+</style>
+</head>
+<body>
+<h1>Pass the <b>Bomb</b>: sound link test</h1>
+<p>Open this page on two devices. Give each a different colour. On one device, pick the other's colour as the target and press <b>Run 20 throws</b>. The other device answers automatically. It works offline once loaded.</p>
+
+<div class="card" id="setup">
+  <button id="start">Start (allow microphone)</button>
+  <p id="secure"></p>
+</div>
+
+<div id="main" hidden>
+  <div class="card">
+    <div>My colour:</div><div class="row ids" id="me"></div>
+    <div>Throw to:</div><div class="row ids" id="to"></div>
+    <div class="row">Speed <select id="sym"><option value="0.08">80 ms (safe)</option><option value="0.06">60 ms</option><option value="0.05">50 ms (fast)</option></select>
+      Volume <input id="vol" type="range" min="0.05" max="1" step="0.05" value="0.7"></div>
+    <div class="row">Place <input id="place" placeholder="e.g. hostel room, 1 m, fan on" style="flex:1"></div>
+    <div class="row">Mic <div id="meter"><i></i></div> <span id="db">-</span></div>
+    <div class="row"><button id="run">Run 20 throws</button><button class="s" id="one">Single throw</button><button class="s" id="copy">Copy results</button></div>
+  </div>
+  <div class="card">
+    <div class="row"><div>Success (first try)<div class="big" id="r1">-</div></div><div>Success (≤3 tries)<div class="big" id="r3">-</div></div><div>Median handoff<div class="big" id="rt">-</div></div></div>
+    <div class="row" style="color:var(--dim)">Heard for me: <span id="cMine">0</span> · overheard (for others): <span id="cOther">0</span></div>
+  </div>
+  <div class="card"><table id="hist"><tr><th>place</th><th>speed</th><th>vol</th><th>1st try</th><th>≤3 tries</th><th>median</th></tr></table></div>
+  <div class="card" id="log"></div>
+</div>
+
+<script>/*MODEM*/</script>
+<script>
+(function(){
+'use strict';
+var COLS=['#ff5a1f','#ffd23f','#7bd88f','#3fc1ff','#b388ff','#ff7eb6','#f3e9dc','#8d6e63'];
+var NAMES=['Orange','Yellow','Green','Blue','Violet','Pink','White','Brown'];
+var $=function(id){return document.getElementById(id)};
+var ctx,dec,me=+(localStorage.ptbMe||Math.floor(Math.random()*8)),to=(me+1)%8,txBusy=false,mute=0,waiters=[],runs=[],cMine=0,cOther=0;
+var GID=0x5b;
+$('secure').textContent=window.isSecureContext?'':'Warning: page is not on https or localhost, so the browser may block the microphone.';
+function log(s){var l=$('log');l.textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+l.textContent.slice(0,6000)}
+function ids(el,get,set){el.innerHTML='';COLS.forEach(function(c,i){var b=document.createElement('button');b.style.background=c;b.title=NAMES[i];b.className=get()===i?'on':'';b.onclick=function(){set(i);draw()};el.appendChild(b)})}
+function draw(){ids($('me'),function(){return me},function(i){me=i;localStorage.ptbMe=i;if(to===i)to=(i+1)%8});ids($('to'),function(){return to},function(i){if(i!==me)to=i})}
+function sym(){return +$('sym').value}
+function mkDec(){dec=new Modem.Decoder(ctx.sampleRate,{sym:sym()},onPacket)}
+$('sym').onchange=mkDec;
+
+$('start').onclick=async function(){
+  try{
+    if(navigator.audioSession)try{navigator.audioSession.type='play-and-record'}catch(e){}
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    var st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    await ctx.resume();
+    var src=ctx.createMediaStreamSource(st),sp=ctx.createScriptProcessor(4096,1,1),z=ctx.createGain();z.gain.value=0;
+    src.connect(sp);sp.connect(z);z.connect(ctx.destination);
+    mkDec();
+    sp.onaudioprocess=function(e){var x=e.inputBuffer.getChannelData(0);
+      if(txBusy||performance.now()<mute){return}
+      dec.push(x);var lv=dec.level;$('meter').firstChild.style.width=Math.min(100,lv*800)+'%';$('db').textContent=(20*Math.log10(lv+1e-6)).toFixed(0)+' dBFS'};
+    $('setup').hidden=true;$('main').hidden=false;draw();
+    log('Ready. Sample rate '+ctx.sampleRate+' Hz. I am '+NAMES[me]+'.');
+  }catch(e){$('secure').textContent='Microphone failed: '+e.message}
+};
+
+function send(m){return new Promise(function(res){
+  var s=Modem.encode(Modem.pack(m),ctx.sampleRate,{sym:sym()}),b=ctx.createBuffer(1,s.length,ctx.sampleRate);b.getChannelData(0).set(s);
+  var n=ctx.createBufferSource(),g=ctx.createGain();g.gain.value=+$('vol').value;n.buffer=b;n.connect(g);g.connect(ctx.destination);
+  txBusy=true;n.onended=function(){txBusy=false;mute=performance.now()+120;dec.reset();res()};n.start();
+})}
+
+function onPacket(p){
+  var m=Modem.unpack(p.bytes);if(m.gid!==GID||m.from===me)return;
+  if(m.to!==me){cOther++;$('cOther').textContent=cOther;log('overheard '+['THROW','ACK','JOIN','BOOM'][m.t]+' '+NAMES[m.from]+' > '+NAMES[m.to]+' hop '+m.hop);return}
+  cMine++;$('cMine').textContent=cMine;
+  if(m.t===Modem.T.THROW){log('caught throw from '+NAMES[m.from]+' hop '+m.hop+' (quality '+p.q.toFixed(1)+'), sending ACK');
+    setTimeout(function(){send({t:Modem.T.ACK,from:me,to:m.from,hop:m.hop,fuse:m.fuse,gid:GID})},60)}
+  if(m.t===Modem.T.ACK){log('ACK from '+NAMES[m.from]+' hop '+m.hop);waiters=waiters.filter(function(w){if(w.from===m.from&&w.hop===m.hop){w.res(true);return false}return true})}
+}
+function waitAck(from,hop,ms){return new Promise(function(res){var w={from:from,hop:hop,res:res};waiters.push(w);setTimeout(function(){if(waiters.indexOf(w)>=0){waiters.splice(waiters.indexOf(w),1);res(false)}},ms)})}
+
+async function throwOnce(hop){ // returns {tries, ms} or null
+  var t0=performance.now(),pkt=sym()*Modem.NSYM*1000;
+  for(var k=1;k<=3;k++){
+    await send({t:Modem.T.THROW,from:me,to:to,hop:hop,fuse:100,gid:GID});
+    if(await waitAck(to,hop,pkt+900))return{tries:k,ms:Math.round(performance.now()-t0)};
+    log('no ACK, retry '+k);
+  }
+  return null;
+}
+var hopN=Math.floor(Math.random()*200);
+$('one').onclick=async function(){var r=await throwOnce(hopN++&255);log(r?'HANDOFF OK in '+r.ms+' ms ('+r.tries+' tries)':'HANDOFF FAILED')};
+$('run').onclick=async function(){
+  $('run').disabled=$('one').disabled=true;var res=[];
+  for(var i=0;i<20;i++){var r=await throwOnce(hopN++&255);res.push(r);show(res);await new Promise(function(z){setTimeout(z,300)})}
+  var s=show(res);s.place=$('place').value||'(unlabelled)';s.speed_ms=sym()*1000;s.vol=+$('vol').value;s.sr=ctx.sampleRate;s.ua=navigator.userAgent;s.at=new Date().toISOString();s.raw=res;
+  runs.push(s);var h=JSON.parse(localStorage.ptbRuns||'[]');h.push(s);localStorage.ptbRuns=JSON.stringify(h);hist();
+  $('run').disabled=$('one').disabled=false;
+};
+function show(res){var n=res.length,f=res.filter(function(r){return r&&r.tries===1}).length,a=res.filter(Boolean),ms=a.map(function(r){return r.ms}).sort(function(x,y){return x-y});
+  var s={n:n,first_try:f,within3:a.length,median_ms:ms.length?ms[ms.length>>1]:null};
+  $('r1').textContent=f+'/'+n;$('r3').textContent=a.length+'/'+n;$('rt').textContent=s.median_ms?(s.median_ms/1000).toFixed(1)+' s':'-';
+  $('r1').className='big '+(f/n>=.8?'ok':'bad');$('r3').className='big '+(a.length/n>=.8?'ok':'bad');return s}
+function hist(){var h=JSON.parse(localStorage.ptbRuns||'[]'),t=$('hist');while(t.rows.length>1)t.deleteRow(1);
+  h.slice(-12).forEach(function(s){var r=t.insertRow();[s.place,s.speed_ms+' ms',s.vol,s.first_try+'/'+s.n,s.within3+'/'+s.n,s.median_ms?(s.median_ms/1000).toFixed(1)+' s':'-'].forEach(function(v){r.insertCell().textContent=v})})}
+$('copy').onclick=function(){var t=localStorage.ptbRuns||'[]';(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){log('Results copied. Paste them to Claude.')},function(){prompt('Copy these results:',t)})};
+hist();
+})();
+</script>
+</body>
+</html>
