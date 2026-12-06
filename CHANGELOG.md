@@ -10,3 +10,4 @@ All work was created during Minimalist Hack (submission period Dec 5 2026 19:00 
 - Game (`index.html`, built from `src/game.html`): one-button lobby by sound, colour clash resolution, hidden fuse carried in each throw, throw only counts after the target's ACK, retries, "too noisy" failure, explosions, ghost jamming, revenge start, winner screen.
 - Practice mode: two computer players that throw and catch through your own speaker and mic.
 - Phone-flaw simulation (`test/devsim.js`) and a two-browser full-game test through a simulated room (`test/game2.js`).
+- Polished UI: 3D-shaded bomb with tilt (pointer/gyroscope), orbiting player orbs, aiming beam, fuse sparks, sound-wave rings on every chirp, throw/catch animations, explosion particles + shockwave + screen shake, win confetti, reduced-motion support.

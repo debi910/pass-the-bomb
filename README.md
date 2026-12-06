@@ -2,7 +2,9 @@
 
 A one-button party game where phones throw a ticking bomb to each other **by sound**. No internet, no Bluetooth pairing, no install: one offline HTML file.
 
-> Work in progress for Minimalist Hack (One-Button Wonder track).
+> Work in progress for Minimalist Hack (One-Button Wonder track). Whole game: one HTML file, ~34 KB, works offline.
+
+**Play:** open `index.html` on 2+ phones in the same room. Alone? Hold the button in the lobby to practise against 2 computer players through your own speaker and mic.
 
 ## Try the sound link test
 Open `linktest.html` on two devices (phone + laptop works). Pick different colours, set the other device as the target, press **Run 20 throws**.
