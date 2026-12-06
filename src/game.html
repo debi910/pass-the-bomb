@@ -75,7 +75,7 @@ body.quake{animation:quake .5s}@keyframes quake{20%{transform:translate(-8px,6px
 'use strict';
 var COLS=['#ff5a1f','#ffd23f','#59d98e','#3fc1ff','#b388ff','#ff7eb6','#f3e9dc','#c9a27e'];
 var NAMES=['Orange','Yellow','Green','Blue','Violet','Pink','White','Tan'];
-var SYM=0.08,GID=1+Math.floor(Math.random()*254),T=Modem.T,TEST=/[?&]test/.test(location.search);
+var CH=[1500,3700,5900],CHAN=0,SYM=0.08,GID=1+Math.floor(Math.random()*254),T=Modem.T,TEST=/[?&]test/.test(location.search);
 var $=function(i){return document.getElementById(i)},btn=$('btn');
 /* ---------- FX: canvas particles, sound waves, beams ---------- */
 var FX=(function(){
@@ -127,12 +127,16 @@ function airMs(){return SYM*Modem.NSYM*1000}
 
 /* ---------- audio IO (real mic/speaker, or a test tap) ---------- */
 var IO={sr:48000,busy:false,mute:0,dec:null,ctx:null,jamNode:null};
+IO.mk=function(){var ds=CH.map(function(b,c){return new Modem.Decoder(IO.sr,{sym:SYM,base:b},function(p){p.ch=c;onPacket(p)})});
+  IO.dec={push:function(x){ // while scanning listen on every lane; after that only on our room's lane
+    if(S.phase==='scan'||S.phase==='pick'||S.phase==='intro')ds.forEach(function(d){d.push(x)});else ds[CHAN].push(x)},
+    reset:function(){ds.forEach(function(d){d.reset()})}}};
 IO.init=async function(){
-  if(TEST){IO.dec=new Modem.Decoder(IO.sr,{sym:SYM},onPacket);window.__ptb={out:[],feed:function(a){IO.dec.push(Float32Array.from(a))}};return}
+  if(TEST){IO.mk();window.__ptb={out:[],feed:function(a){IO.dec.push(Float32Array.from(a))}};return}
   if(navigator.audioSession)try{navigator.audioSession.type='play-and-record'}catch(e){}
   var c=IO.ctx=new (window.AudioContext||window.webkitAudioContext)();
   var st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-  await c.resume();IO.sr=c.sampleRate;IO.dec=new Modem.Decoder(IO.sr,{sym:SYM},onPacket);
+  await c.resume();IO.sr=c.sampleRate;IO.mk();
   var src=c.createMediaStreamSource(st),sp=c.createScriptProcessor(4096,1,1),z=c.createGain();z.gain.value=0;
   src.connect(sp);sp.connect(z);z.connect(c.destination);
   sp.onaudioprocess=function(e){if(!S.practice&&(IO.busy||now()<IO.mute))return;IO.dec.push(e.inputBuffer.getChannelData(0))};
@@ -145,13 +149,13 @@ IO.play=function(s){return new Promise(function(res){
   var n=IO.ctx.createBufferSource(),g=IO.ctx.createGain();g.gain.value=0.8;n.buffer=b;n.connect(g);g.connect(IO.ctx.destination);n.onended=done;n.start();
 })};
 var q=Promise.resolve();
-function send(m){if(m.gid==null)m.gid=GID;var s=Modem.encode(Modem.pack(m),IO.sr,{sym:SYM});q=q.then(function(){FX.wave(COLS[m.from],m.from===S.me||S.practice&&S.cpus.indexOf(m.from)<0?null:m.from,airMs());return IO.play(s)});return q}
+function send(m){if(m.gid==null)m.gid=GID;var s=Modem.encode(Modem.pack(m),IO.sr,{sym:SYM,base:CH[CHAN]});q=q.then(function(){FX.wave(COLS[m.from],m.from===S.me||S.practice&&S.cpus.indexOf(m.from)<0?null:m.from,airMs());return IO.play(s)});return q}
 function beep(f,d,v,type){if(!IO.ctx)return;var o=IO.ctx.createOscillator(),g=IO.ctx.createGain(),t=IO.ctx.currentTime;o.type=type||'square';o.frequency.value=f;g.gain.setValueAtTime(v||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(IO.ctx.destination);o.start(t);o.stop(t+d)}
 function boomSound(){if(!IO.ctx)return;var c=IO.ctx,n=c.sampleRate*1.2|0,b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);var s=c.createBufferSource(),f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=900;s.buffer=b;s.connect(f);f.connect(c.destination);s.start()}
 function jam(on){ // ghosts: band noise over the data tones
   if(!IO.ctx)return;
   if(on&&!IO.jamNode){var c=IO.ctx,n=c.sampleRate,b=c.createBuffer(1,n,n),d=b.getChannelData(0);for(var i=0;i<n;i++)d[i]=Math.random()*2-1;
-    var s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;f.type='bandpass';f.frequency.value=2700;f.Q.value=1.2;g.gain.value=.9;s.connect(f);f.connect(g);g.connect(c.destination);s.start();IO.jamNode=s}
+    var s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;f.type='bandpass';f.frequency.value=CH[CHAN]+1030;f.Q.value=1.2;g.gain.value=.9;s.connect(f);f.connect(g);g.connect(c.destination);s.start();IO.jamNode=s}
   if(!on&&IO.jamNode){IO.jamNode.stop();IO.jamNode=null}
 }
 function buzz(p){if(navigator.vibrate)try{navigator.vibrate(p)}catch(e){}}
@@ -167,7 +171,7 @@ function ring(){var r=$('orbit');r.innerHTML='';var ids=S.phase==='lobby'?lobbyI
 var ORB={};
 var GL=['★','◆','●','▲','■','✚'];function code(g){return GL[g%6]+GL[Math.floor(g/6)%6]+GL[Math.floor(g/36)%6]}
 function lobbyIds(){var t=now(),a=[S.me];for(var k in S.roster)if(t-S.roster[k]<15000&&+k!==S.me)a.push(+k);return a}
-function meCol(){document.documentElement.style.setProperty('--me',COLS[S.me]);$('pillt').textContent='Room '+code(GID)+' · you are '+NAMES[S.me]}
+function meCol(){document.documentElement.style.setProperty('--me',COLS[S.me]);$('pillt').textContent='Room '+code(GID)+' · lane '+(CHAN+1)+' · you are '+NAMES[S.me]}
 function flash(c,big){var f=$('flash');f.style.background='radial-gradient(circle at 50% 55%,#fff,'+c+' 35%,transparent 75%)';f.style.transition='none';f.style.opacity=1;requestAnimationFrame(function(){f.style.transition='opacity .9s';f.style.opacity=0});
   if(big!==false){FX.boom(c);document.body.classList.remove('quake');void document.body.offsetWidth;document.body.classList.add('quake')}}
 
@@ -202,13 +206,14 @@ async function join(){
   var iv=setInterval(function(){var t=now();if((firstRoom&&t-firstRoom>1800)||t-scanT0>7000){clearInterval(iv);btn.classList.remove('lit');scanDone()}},200);
 }
 function scanDone(){roomOpts=Object.keys(ROOMS).map(Number).sort(function(a,b){return ROOMS[b].q-ROOMS[a].q});
-  if(!roomOpts.length)return makeRoom(GID);
+  if(!roomOpts.length)return makeRoom(-1);
   roomOpts.push(-1);pick=0;S.phase='pick';showPick()}
 function showPick(){var g=roomOpts[pick];
   if(g<0){ui('Start a new room?','Tap for the other rooms. Hold to start your own.','<small>HOLD TO</small>NEW ROOM');return}
   var r=ROOMS[g];document.documentElement.style.setProperty('--me',COLS[r.host]);
   ui('Join '+NAMES[r.host]+'\'s room '+code(g)+'?',(pick===0?'Closest room. ':'')+r.n+' player'+(r.n>1?'s':'')+' · tap for '+(roomOpts.length>2?'other rooms':'a new room')+', hold to join.','<small>HOLD TO</small>JOIN')}
-function makeRoom(g){GID=g<0?1+Math.floor(Math.random()*254):g;
+function makeRoom(g){GID=g<0||!ROOMS[g]?1+Math.floor(Math.random()*254):g;
+  if(ROOMS[GID])CHAN=ROOMS[GID].ch;else{var busy=Object.keys(ROOMS).map(function(k){return ROOMS[k].ch});CHAN=[0,1,2].filter(function(c){return busy.indexOf(c)<0})[0];if(CHAN==null)CHAN=Math.floor(Math.random()*3)}
   var used=[];if(ROOMS[GID])used=ROOMS[GID].ids.slice();
   var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
   S.roster={};used.forEach(function(i){S.roster[i]=now()});
@@ -269,7 +274,7 @@ function afterBoom(next){
 
 /* ---------- packets ---------- */
 function onPacket(p){var m=Modem.unpack(p.bytes);
-  if(S.phase==='scan'||S.phase==='pick'){if(m.t===T.JOIN&&m.hop!==255){var r=ROOMS[m.gid]||(ROOMS[m.gid]={host:m.from,q:0,n:1,ids:[]});
+  if(S.phase==='scan'||S.phase==='pick'){if(m.t===T.JOIN&&m.hop!==255){var r=ROOMS[m.gid]||(ROOMS[m.gid]={host:m.from,q:0,n:1,ids:[],ch:p.ch});
       if(p.q>r.q){r.q=p.q;r.host=m.from}r.n=Math.max(r.n,m.fuse||1);if(r.ids.indexOf(m.from)<0)r.ids.push(m.from);if(!firstRoom)firstRoom=now();if(S.phase==='pick')showPick()}return}
   if(m.gid!==GID)return;
   if(S.practice)return practicePacket(m);

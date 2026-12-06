@@ -36,6 +36,6 @@ function room(s) { const y = new Float32Array(s.length + 9600); for (let i = 0; 
   a = await st(pages[0]); c = await st(pages[1]);
   const z = await st(pages[2]); console.log('end', a, c, 'C:', z, 'handoffs', handoffs);
   stop = true; await b.close();
-  const ok = a.phase === 'over' && c.phase === 'over' && handoffs >= 2 && z.phase === 'lobby' && z.room !== a.room;
+  const ok = a.phase === 'over' && c.phase === 'over' && handoffs >= 2 && z.phase === 'lobby' && z.room !== a.room && /lane 2/.test(z.room) && /lane 1/.test(a.room);
   console.log(ok ? 'GAME E2E PASS' : 'GAME E2E FAIL'); process.exit(ok ? 0 : 1);
 })();
