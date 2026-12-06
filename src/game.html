@@ -20,7 +20,7 @@ header{text-align:center;z-index:2;width:100%;max-width:620px}
 #title{font-size:clamp(30px,9vw,56px);font-weight:900;letter-spacing:-.03em;line-height:1;margin-top:1.6vh;background:linear-gradient(180deg,#fff 20%,#d9c9b6);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #0008)}
 #title b{background:linear-gradient(180deg,#ffd23f,var(--me) 70%);-webkit-background-clip:text;background-clip:text;color:transparent}
 #msg{font-size:clamp(20px,5.6vw,32px);font-weight:850;margin-top:1.4vh;letter-spacing:-.01em;min-height:1.2em}
-#sub{color:var(--dim);font-size:clamp(13px,3.7vw,17px);margin-top:.7vh;min-height:2.8em;line-height:1.4}
+#sub{color:var(--dim);font-size:clamp(13px,3.7vw,17px);margin-top:.7vh;min-height:2.8em;line-height:1.45}
 .pop{animation:pop .45s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{0%{transform:scale(.85);opacity:0}100%{transform:none;opacity:1}}
 #stage{position:relative;width:min(96vw,60vh);aspect-ratio:1;perspective:1000px;display:grid;place-items:center;align-self:center}
 #orbit{position:absolute;inset:0;transform-style:preserve-3d;pointer-events:none}
@@ -62,7 +62,7 @@ body.quake{animation:quake .5s}@keyframes quake{20%{transform:translate(-8px,6px
 <body>
 <div id="bg"></div><canvas id="fx"></canvas>
 <header><div id="pill"><i></i><span id="pillt">Offline · one button · sound link</span></div>
-<div id="title">Pass the <b>Bomb</b></div><div id="msg">Phones that throw by sound</div><div id="sub">Everyone opens this page. No internet, no pairing, no app.</div></header>
+<div id="title">Pass the <b>Bomb</b></div><div id="msg">Phones that throw by sound</div><div id="sub">1. Everyone opens this page and taps the bomb with phones close together.<br>2. Hold to aim, let go to throw. 3. Don't be holding it when it blows.</div></header>
 <div id="stage"><div id="orbit"></div><div id="shadow"></div>
 <button id="btn" aria-label="The one button"><span class="sph"></span><span class="belt"></span><span class="cap"></span>
 <svg viewBox="0 0 40 60"><path id="fuse" d="M6 58 C 2 40, 30 38, 22 20 S 30 4, 34 2" fill="none" stroke="#c9b08a" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="3 2"/></svg>
@@ -197,11 +197,13 @@ addEventListener('keydown',function(e){if(e.code==='Space'&&!e.repeat){down(e)}}
 
 /* ---------- lobby ---------- */
 var beacon=null;
+function keepAwake(){try{if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(function(){})}catch(e){}}
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&S.phase!=='intro')keepAwake()});
 var ROOMS={},scanT0=0,firstRoom=0,pick=0,roomOpts=[];
 async function join(){
   ui('Starting…','Allow the microphone. Sound is decoded on this phone and never recorded.','…');
   try{await IO.init()}catch(err){ui('Microphone blocked','Allow the mic, then reload. ('+err.message+')','RELOAD');S.phase='over';return}
-  S.phase='scan';ROOMS={};scanT0=now();firstRoom=0;
+  keepAwake();S.phase='scan';ROOMS={};scanT0=now();firstRoom=0;
   ui('Looking for rooms…','Hold your phone right next to a friend\'s phone that is already in a room.','<small>LISTENING</small>…');btn.classList.add('lit');
   var iv=setInterval(function(){var t=now();if((firstRoom&&t-firstRoom>1800)||t-scanT0>7000){clearInterval(iv);btn.classList.remove('lit');scanDone()}},200);
 }
@@ -222,7 +224,7 @@ function toLobby(){btn.classList.remove('dead');S.phase='lobby';S.holder=-1;S.ou
   if(!beacon)beacon=setInterval(function(){if(S.phase==='lobby'&&!IO.busy)send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:lobbyIds().length})},rnd(3000,4500));
   send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:lobbyIds().length})}
 function lobbyUi(){var n=lobbyIds().length;ring();
-  ui('You are '+NAMES[S.me],n>1?n+' phones linked by sound. Anyone: hold to light the fuse.':'Waiting for other phones… Alone? Hold to practise against 2 computer players through your own speaker and mic.','HOLD TO<br>'+(n>1?'START':'PRACTISE'))}
+  ui('You are '+NAMES[S.me],n>1?n+' phones linked by sound. Anyone: hold to light the fuse.':'No other phones yet. Alone? Hold the bomb to practise vs 2 bots: your throws travel out of this speaker and back into this mic.','HOLD TO<br>'+(n>1?'START':'PRACTISE'))}
 
 function start(){holdTimer=null;btn.classList.remove('lit');var ids=lobbyIds();
   if(ids.length<2){S.practice=true;S.cpus=[0,1,2,3,4,5,6,7].filter(function(i){return i!==S.me}).slice(0,2);ids=[S.me].concat(S.cpus)}
@@ -233,19 +235,19 @@ function begin(ids,holder){S.phase='game';S.alive=ids.slice();S.out=[];S.holder=
 
 /* ---------- rounds, fuse, throws ---------- */
 function newRound(h){S.holder=h;S.flight=null;S.fuseEnd=now()+rnd(12000,25000);ring();
-  if(h===S.me){ui('YOU have the bomb!','Hold the button, let go on a colour to throw.','HOLD TO<br>THROW');btn.classList.add('lit');buzz(200)}
+  if(h===S.me){ui(S.practice?'Practice: you vs 2 bots':'YOU have the bomb!',S.practice?'Hold the bomb, let go on a colour. A bot catches only if your mic hears the chirp.':'Hold the button, let go on a colour to throw.','HOLD TO<br>THROW');btn.classList.add('lit');buzz(200)}
   else if(S.practice&&S.cpus.indexOf(h)>=0)cpuTurn(h);
   else ui(NAMES[h]+' has the bomb','Get ready to catch…','…')}
 
 function throwTo(to){if(S.holder!==S.me||S.flight)return;
-  var hop=(S.hop+1)&255,fl=S.flight={to:to,hop:hop,tries:0};
+  var hop=(S.hop+1)&255,fl=S.flight={to:to,hop:hop,tries:0};S.lastThrow={to:to,hop:hop};
   ui('Throwing to '+NAMES[to]+'…','Point your phone at them! The bomb only leaves if '+NAMES[to]+'\'s phone hears it.','IN THE<br>AIR');
   (async function attempt(){
     while(fl===S.flight&&fl.tries<3&&S.holder===S.me){fl.tries++;
       var left=Math.max(1,Math.round((S.fuseEnd-now())/100));
       var got=new Promise(function(r){fl.ack=r});
       await send({t:T.THROW,from:S.me,to:to,hop:hop,fuse:Math.min(255,left)});
-      var ok=fl.acked||await Promise.race([got,new Promise(function(r){setTimeout(function(){r(false)},airMs()+900)})]);
+      var ok=fl.acked||await Promise.race([got,new Promise(function(r){setTimeout(function(){r(false)},airMs()+2600)})]);
       if(ok)return; }
     if(fl===S.flight&&S.holder===S.me){S.flight=null;ui('TOO NOISY! Still yours','Nobody confirmed the catch. Get closer, or tell them to shut up!','HOLD TO<br>THROW');buzz([80,60,80])}
   })()}
@@ -288,10 +290,13 @@ function onPacket(p){var m=Modem.unpack(p.bytes);
   if(S.phase!=='game')return;
   if(S.alive.indexOf(m.from)<0&&m.t!==T.BOOM&&S.out.indexOf(m.from)<0)S.alive.push(m.from);
   if(m.t===T.THROW){if(m.to===S.me){if(S.alive.indexOf(S.me)>=0)caughtBomb(m)}else{ui(NAMES[m.from]+' → '+NAMES[m.to],'The bomb is in the air…',null)}return}
-  if(m.t===T.ACK){if(m.to===S.me&&S.flight&&S.flight.hop===m.hop&&S.flight.to===m.from){var f=S.flight;S.flight=null;S.holder=m.from;S.hop=m.hop;btn.classList.remove('lit','hot');ring();
-      ui('Safe!',NAMES[m.from]+' caught it.','PHEW');FX.thrown(m.from);beep(700,.12,.15,'sine');f.acked=true;f.ack&&f.ack(true)}
+  // hop number is the authority: if someone else shows a newer bomb, mine is stale (its throw really landed)
+  var mine=m.to===S.me&&(m.t===T.THROW||m.t===T.ACK);
+  if(!mine&&S.holder===S.me&&m.t!==T.BOOM&&((m.hop-S.hop)&255)>0&&((m.hop-S.hop)&255)<128){S.flight=null;S.fuseEnd=0;S.holder=m.t===T.ACK?m.from:m.to;S.hop=m.hop;btn.classList.remove('lit','hot');ring();ui(NAMES[S.holder]+' has the bomb','Your throw landed after all.','…')}
+  if(m.t===T.ACK){var LT=S.lastThrow;if(m.to===S.me&&LT&&LT.hop===m.hop&&LT.to===m.from&&(S.flight||S.holder===S.me)){var f=S.flight;S.flight=null;S.lastThrow=null;S.fuseEnd=0;S.holder=m.from;S.hop=m.hop;btn.classList.remove('lit','hot');ring();
+      ui('Safe!',NAMES[m.from]+' caught it.','PHEW');FX.thrown(m.from);beep(700,.12,.15,'sine');if(f){f.acked=true;f.ack&&f.ack(true)}}
     else{S.holder=m.from;ring();if(S.alive.indexOf(S.me)>=0)ui(NAMES[m.from]+' has the bomb','Get ready…','…')}return}
-  if(m.t===T.BOOM){if(S.out.indexOf(m.from)>=0)return;out(m.from);boomSound();flash(COLS[m.from]);afterBoom(m.to);if(m.to===S.me)setTimeout(function(){if(S.phase==='game'&&S.holder!==S.me)newRound(S.me)},3000)}
+  if(m.t===T.BOOM){if(S.out.indexOf(m.from)>=0)return;if(S.holder===S.me){S.fuseEnd=0;S.flight=null}out(m.from);S.holder=-1;boomSound();flash(COLS[m.from]);afterBoom(m.to);if(m.to===S.me)setTimeout(function(){if(S.phase==='game'&&S.holder!==S.me)newRound(S.me)},3000)}
 }
 
 /* ---------- practice: 2 computer players that hear and speak through YOUR speaker+mic ---------- */

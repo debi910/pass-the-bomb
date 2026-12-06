@@ -187,6 +187,7 @@ $('start').onclick=async function(){
     sp.onaudioprocess=function(e){var x=e.inputBuffer.getChannelData(0);
       if(txBusy||performance.now()<mute){return}
       dec.push(x);var lv=dec.level;$('meter').firstChild.style.width=Math.min(100,lv*800)+'%';$('db').textContent=(20*Math.log10(lv+1e-6)).toFixed(0)+' dBFS'};
+    try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(function(){})}catch(e){}
     $('setup').hidden=true;$('main').hidden=false;draw();
     log('Ready. Sample rate '+ctx.sampleRate+' Hz. I am '+NAMES[me]+'.');
   }catch(e){$('secure').textContent='Microphone failed: '+e.message}
@@ -212,7 +213,7 @@ async function throwOnce(hop){ // returns {tries, ms} or null
   var t0=performance.now(),pkt=sym()*Modem.NSYM*1000;
   for(var k=1;k<=3;k++){
     await send({t:Modem.T.THROW,from:me,to:to,hop:hop,fuse:100,gid:GID});
-    if(await waitAck(to,hop,pkt+900))return{tries:k,ms:Math.round(performance.now()-t0)};
+    if(await waitAck(to,hop,pkt+2600))return{tries:k,ms:Math.round(performance.now()-t0)};
     log('no ACK, retry '+k);
   }
   return null;
