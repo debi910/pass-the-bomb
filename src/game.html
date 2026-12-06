@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="theme-color" content="#14110f">
+<title>Pass the Bomb</title>
+<style>
+:root{--bg:#14110f;--fg:#f3e9dc;--dim:#8f8273;--me:#ff5a1f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;overflow:hidden;touch-action:none}
+body{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4vh 4vw}
+#top{text-align:center;min-height:16vh}
+#title{font-size:clamp(22px,6vw,40px);font-weight:900;letter-spacing:.02em}#title b{color:var(--me)}
+#msg{font-size:clamp(18px,5vw,30px);font-weight:800;margin-top:1vh}
+#sub{color:var(--dim);font-size:clamp(13px,3.6vw,18px);margin-top:.6vh;min-height:2.6em}
+#ring{display:flex;gap:10px;justify-content:center;min-height:30px;margin:1vh 0}
+#ring i{width:26px;height:26px;border-radius:50%;display:block;border:3px solid transparent;transition:.2s}
+#ring i.hold{border-color:var(--fg);transform:scale(1.35)}#ring i.out{opacity:.18}
+#btn{position:relative;width:min(70vw,52vh);height:min(70vw,52vh);border-radius:50%;border:0;background:radial-gradient(circle at 35% 30%,#4a413a,#1d1916 70%);color:var(--fg);font:900 clamp(18px,5.5vw,30px)/1.15 inherit;box-shadow:0 0 0 6px var(--me),0 18px 60px #000a;cursor:pointer;outline:none;transition:transform .08s}
+#btn:active{transform:scale(.97)}
+#btn.hot{animation:shake .12s infinite}
+#btn::before{content:"";position:absolute;top:-9%;left:50%;width:7%;height:12%;background:#6b5d50;border-radius:4px;transform:translateX(-50%) rotate(12deg)}
+#btn.lit::after{content:"";position:absolute;top:-15%;left:53%;width:12%;height:12%;border-radius:50%;background:radial-gradient(#fff,#ffd23f 40%,#ff5a1f 70%,transparent 72%);animation:spark .15s infinite alternate}
+@keyframes spark{to{transform:scale(1.4) rotate(40deg)}}
+@keyframes shake{0%{transform:translate(2px,-1px)}50%{transform:translate(-2px,2px)}100%{transform:translate(1px,1px)}}
+#foot{color:var(--dim);font-size:12px;text-align:center;min-height:3em}
+#flash{position:fixed;inset:0;pointer-events:none;opacity:0;background:#fff;transition:opacity .6s}
+</style>
+</head>
+<body>
+<div id="top"><div id="title">Pass the <b>Bomb</b></div><div id="msg">Phones that throw by sound</div><div id="sub">Everyone opens this page. No internet needed.</div></div>
+<div id="ring"></div>
+<button id="btn">TAP<br>TO JOIN</button>
+<div id="foot">One button. Hold it to throw. The bomb only leaves if the other phone hears it.</div>
+<div id="flash"></div>
+<script>/*MODEM*/</script>
+<script>
+(function(){
+'use strict';
+var COLS=['#ff5a1f','#ffd23f','#59d98e','#3fc1ff','#b388ff','#ff7eb6','#f3e9dc','#c9a27e'];
+var NAMES=['Orange','Yellow','Green','Blue','Violet','Pink','White','Tan'];
+var SYM=0.08,GID=0x5b,T=Modem.T,TEST=/[?&]test/.test(location.search);
+var $=function(i){return document.getElementById(i)},btn=$('btn');
+var NONCE=Math.floor(Math.random()*255);
+var S={phase:'intro',me:-1,roster:{},alive:[],holder:-1,hop:0,fuseEnd:0,lastFrom:-1,flight:null,caught:{},practice:false,cpus:[],cpuHold:{}};
+window.__ptbState=S;
+function now(){return performance.now()}
+function rnd(a,b){return a+Math.random()*(b-a)}
+function airMs(){return SYM*Modem.NSYM*1000}
+
+/* ---------- audio IO (real mic/speaker, or a test tap) ---------- */
+var IO={sr:48000,busy:false,mute:0,dec:null,ctx:null,jamNode:null};
+IO.init=async function(){
+  if(TEST){IO.dec=new Modem.Decoder(IO.sr,{sym:SYM},onPacket);window.__ptb={out:[],feed:function(a){IO.dec.push(Float32Array.from(a))}};return}
+  if(navigator.audioSession)try{navigator.audioSession.type='play-and-record'}catch(e){}
+  var c=IO.ctx=new (window.AudioContext||window.webkitAudioContext)();
+  var st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  await c.resume();IO.sr=c.sampleRate;IO.dec=new Modem.Decoder(IO.sr,{sym:SYM},onPacket);
+  var src=c.createMediaStreamSource(st),sp=c.createScriptProcessor(4096,1,1),z=c.createGain();z.gain.value=0;
+  src.connect(sp);sp.connect(z);z.connect(c.destination);
+  sp.onaudioprocess=function(e){if(!S.practice&&(IO.busy||now()<IO.mute))return;IO.dec.push(e.inputBuffer.getChannelData(0))};
+};
+IO.play=function(s){return new Promise(function(res){
+  IO.busy=true;
+  var done=function(){IO.busy=false;IO.mute=now()+120;if(!S.practice)IO.dec.reset();res()};
+  if(TEST){window.__ptb.out.push(Array.from(s));setTimeout(done,s.length/IO.sr*1000);return}
+  var b=IO.ctx.createBuffer(1,s.length,IO.sr);b.getChannelData(0).set(s);
+  var n=IO.ctx.createBufferSource(),g=IO.ctx.createGain();g.gain.value=0.8;n.buffer=b;n.connect(g);g.connect(IO.ctx.destination);n.onended=done;n.start();
+})};
+var q=Promise.resolve();
+function send(m){m.gid=GID;var s=Modem.encode(Modem.pack(m),IO.sr,{sym:SYM});q=q.then(function(){return IO.play(s)});return q}
+function beep(f,d,v,type){if(!IO.ctx)return;var o=IO.ctx.createOscillator(),g=IO.ctx.createGain(),t=IO.ctx.currentTime;o.type=type||'square';o.frequency.value=f;g.gain.setValueAtTime(v||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(IO.ctx.destination);o.start(t);o.stop(t+d)}
+function boomSound(){if(!IO.ctx)return;var c=IO.ctx,n=c.sampleRate*1.2|0,b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);var s=c.createBufferSource(),f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=900;s.buffer=b;s.connect(f);f.connect(c.destination);s.start()}
+function jam(on){ // ghosts: band noise over the data tones
+  if(!IO.ctx)return;
+  if(on&&!IO.jamNode){var c=IO.ctx,n=c.sampleRate,b=c.createBuffer(1,n,n),d=b.getChannelData(0);for(var i=0;i<n;i++)d[i]=Math.random()*2-1;
+    var s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;f.type='bandpass';f.frequency.value=2700;f.Q.value=1.2;g.gain.value=.9;s.connect(f);f.connect(g);g.connect(c.destination);s.start();IO.jamNode=s}
+  if(!on&&IO.jamNode){IO.jamNode.stop();IO.jamNode=null}
+}
+function buzz(p){if(navigator.vibrate)try{navigator.vibrate(p)}catch(e){}}
+
+/* ---------- UI ---------- */
+function ui(msg,sub,label){if(msg!=null)$('msg').textContent=msg;if(sub!=null)$('sub').textContent=sub;if(label!=null)btn.innerHTML=label}
+function ring(){var r=$('ring');r.innerHTML='';var ids=S.phase==='lobby'?lobbyIds():S.alive.concat(S.out||[]);
+  ids.sort(function(a,b){return a-b}).forEach(function(i){var e=document.createElement('i');e.style.background=COLS[i];e.title=NAMES[i]+(i===S.me?' (you)':'');
+    if(i===S.holder)e.className='hold';if(S.out&&S.out.indexOf(i)>=0)e.className='out';r.appendChild(e)})}
+function lobbyIds(){var t=now(),a=[S.me];for(var k in S.roster)if(t-S.roster[k]<15000&&+k!==S.me)a.push(+k);return a}
+function meCol(){document.documentElement.style.setProperty('--me',COLS[S.me])}
+function flash(c){var f=$('flash');f.style.background=c;f.style.transition='none';f.style.opacity=.9;requestAnimationFrame(function(){f.style.transition='opacity .7s';f.style.opacity=0})}
+
+/* ---------- the one button ---------- */
+var downAt=0,holdTimer=null,cycle=null,target=-1,jamming=false;
+function down(e){if(e)e.preventDefault();downAt=now();
+  if(S.phase==='intro')return join();
+  if(S.phase==='over')return toLobby();
+  if(S.phase==='lobby'){ui(null,'Keep holding to light the fuse…');btn.classList.add('lit');holdTimer=setTimeout(start,1300);return}
+  if(S.phase==='game'){
+    if(S.alive.indexOf(S.me)<0){jamming=true;jam(true);ui(null,'Jamming! Your static blocks their throws.');return}
+    if(S.holder===S.me&&!S.flight){var opts=S.alive.filter(function(i){return i!==S.me}),k=0;target=opts[0];showTarget();
+      cycle=setInterval(function(){k=(k+1)%opts.length;target=opts[k];showTarget();beep(500+100*k,.05,.08)},650)}
+  }}
+function up(e){if(e)e.preventDefault();
+  if(holdTimer){clearTimeout(holdTimer);holdTimer=null;btn.classList.remove('lit');if(S.phase==='lobby')lobbyUi()}
+  if(cycle){clearInterval(cycle);cycle=null;throwTo(target)}
+  if(jamming){jamming=false;jam(false);ui(null,'Hold to jam the next throw.')}}
+function showTarget(){btn.style.boxShadow='0 0 0 10px '+COLS[target]+',0 18px 60px #000a';ui(null,'Let go to throw to '+NAMES[target],'THROW TO<br>'+NAMES[target].toUpperCase())}
+btn.addEventListener('pointerdown',down);btn.addEventListener('pointerup',up);btn.addEventListener('pointercancel',up);btn.addEventListener('contextmenu',function(e){e.preventDefault()});
+addEventListener('keydown',function(e){if(e.code==='Space'&&!e.repeat){down(e)}});addEventListener('keyup',function(e){if(e.code==='Space')up(e)});
+
+/* ---------- lobby ---------- */
+var beacon=null;
+async function join(){
+  ui('Listening…','Allow the microphone. Sound is decoded on this phone and never recorded.','…');
+  try{await IO.init()}catch(err){ui('Microphone blocked','Allow the mic, then reload. ('+err.message+')','RELOAD');S.phase='over';return}
+  S.phase='joining';
+  setTimeout(function(){var used=lobbyIds();var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
+    S.me=free[Math.floor(Math.random()*free.length)];meCol();toLobby()},TEST?50:1500);
+}
+function toLobby(){S.phase='lobby';S.holder=-1;S.out=[];S.practice=false;S.cpus=[];btn.classList.remove('hot','lit');btn.style.boxShadow='';lobbyUi();
+  if(!beacon)beacon=setInterval(function(){if(S.phase==='lobby'&&!IO.busy)send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:0})},rnd(3500,5500));
+  send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:0})}
+function lobbyUi(){var n=lobbyIds().length;ring();
+  ui('You are '+NAMES[S.me],n>1?n+' phones linked by sound. Anyone: hold to light the fuse.':'Waiting for other phones… Alone? Hold to practise against 2 computer players through your own speaker and mic.','HOLD TO<br>'+(n>1?'START':'PRACTISE'))}
+
+function start(){holdTimer=null;btn.classList.remove('lit');var ids=lobbyIds();
+  if(ids.length<2){S.practice=true;S.cpus=[0,1,2,3,4,5,6,7].filter(function(i){return i!==S.me}).slice(0,2);ids=[S.me].concat(S.cpus)}
+  begin(ids,S.me);
+  if(!S.practice)send({t:T.JOIN,from:S.me,to:0,hop:255,fuse:0});
+  newRound(S.me)}
+function begin(ids,holder){S.phase='game';S.alive=ids.slice();S.out=[];S.holder=holder;S.hop=0;S.caught={};ring()}
+
+/* ---------- rounds, fuse, throws ---------- */
+function newRound(h){S.holder=h;S.flight=null;S.fuseEnd=now()+rnd(12000,25000);ring();
+  if(h===S.me){ui('YOU have the bomb!','Hold the button, let go on a colour to throw.','HOLD TO<br>THROW');btn.classList.add('lit');buzz(200)}
+  else if(S.practice&&S.cpus.indexOf(h)>=0)cpuTurn(h);
+  else ui(NAMES[h]+' has the bomb','Get ready to catch…','…')}
+
+function throwTo(to){if(S.holder!==S.me||S.flight)return;
+  btn.style.boxShadow='';var hop=(S.hop+1)&255,fl=S.flight={to:to,hop:hop,tries:0};
+  ui('Throwing to '+NAMES[to]+'…','Point your phone at them! The bomb only leaves if '+NAMES[to]+'\'s phone hears it.','IN THE<br>AIR');
+  (async function attempt(){
+    while(fl===S.flight&&fl.tries<3&&S.holder===S.me){fl.tries++;
+      var left=Math.max(1,Math.round((S.fuseEnd-now())/100));
+      var got=new Promise(function(r){fl.ack=r});
+      await send({t:T.THROW,from:S.me,to:to,hop:hop,fuse:Math.min(255,left)});
+      var ok=fl.acked||await Promise.race([got,new Promise(function(r){setTimeout(function(){r(false)},airMs()+900)})]);
+      if(ok)return; }
+    if(fl===S.flight&&S.holder===S.me){S.flight=null;ui('TOO NOISY! Still yours','Nobody confirmed the catch. Get closer, or tell them to shut up!','HOLD TO<br>THROW');buzz([80,60,80])}
+  })()}
+
+function caughtBomb(m){ // I am the target of a throw
+  var key=m.from+':'+m.hop;send({t:T.ACK,from:S.me,to:m.from,hop:m.hop,fuse:m.fuse});
+  if(S.caught[key])return; S.caught[key]=1;
+  S.holder=S.me;S.hop=m.hop;S.lastFrom=m.from;S.flight=null;S.fuseEnd=now()+m.fuse*100-airMs();ring();
+  ui('CAUGHT! It\'s yours','From '+NAMES[m.from]+'. Get rid of it!','HOLD TO<br>THROW');btn.classList.add('lit');buzz(150);beep(1100,.1,.2)}
+
+function explode(who){ // fuse ran out on `who`
+  var revenge=(who===S.me?S.lastFrom:(S.cpuLast||{})[who]);
+  out(who);
+  if(who===S.me){boomSound();flash('#ff5a1f');buzz([400,100,400]);
+    var nxt=S.alive.indexOf(revenge)>=0?revenge:S.alive[0];
+    if(!S.practice){send({t:T.BOOM,from:S.me,to:nxt,hop:S.hop,fuse:0});send({t:T.BOOM,from:S.me,to:nxt,hop:S.hop,fuse:0})}
+    afterBoom(nxt)}
+  else{boomSound();flash(COLS[who]);var n2=S.alive.indexOf(revenge)>=0?revenge:S.alive[0];afterBoom(n2)}}
+function out(who){var i=S.alive.indexOf(who);if(i>=0)S.alive.splice(i,1);if(S.out.indexOf(who)<0)S.out.push(who);if(S.holder===who)S.holder=-1;S.flight=null;btn.classList.remove('hot','lit');ring()}
+function afterBoom(next){
+  if(S.alive.length<=1){var w=S.alive[0];S.phase='over';ring();
+    ui(w===S.me?'YOU SURVIVED!':NAMES[w]+' wins!',w===S.me?'Last phone standing.':'Better luck next round.','TAP FOR<br>REMATCH');if(w===S.me){flash('#59d98e');buzz([60,40,60,40,200])}return}
+  var dead=S.out[S.out.length-1];
+  ui(dead===S.me?'BOOM! You\'re out':'BOOM! '+NAMES[dead]+' is out',dead===S.me?'You are a ghost now: hold the button to jam throws.':NAMES[next]+' starts the next round (revenge!)',dead===S.me?'HOLD TO<br>JAM':'…');
+  setTimeout(function(){if(S.phase==='game'&&(next===S.me||S.practice))newRound(next);else if(S.phase==='game'){S.holder=next;S.fuseEnd=0;ring()}},3000)}
+
+/* ---------- packets ---------- */
+function onPacket(p){var m=Modem.unpack(p.bytes);if(m.gid!==GID)return;
+  if(S.practice)return practicePacket(m);
+  if(m.from===S.me){ // another phone picked my colour: lower nonce moves
+    if(m.t===T.JOIN&&S.phase==='lobby'&&m.hop!==255&&m.hop!==NONCE&&NONCE<m.hop){var used=lobbyIds().concat([S.me]);var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
+      S.me=free[Math.floor(Math.random()*free.length)];meCol();lobbyUi();send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:0})}
+    return}
+  if(m.t===T.JOIN){S.roster[m.from]=now();
+    if(m.hop===255&&S.phase==='lobby'){begin(lobbyIds().concat([m.from]).filter(function(v,i,a){return a.indexOf(v)===i}),m.from);ui(NAMES[m.from]+' lit the fuse!','Get ready to catch…','…')}
+    else if(S.phase==='lobby')lobbyUi();return}
+  if(S.phase!=='game')return;
+  if(S.alive.indexOf(m.from)<0&&m.t!==T.BOOM&&S.out.indexOf(m.from)<0)S.alive.push(m.from);
+  if(m.t===T.THROW){if(m.to===S.me){if(S.alive.indexOf(S.me)>=0)caughtBomb(m)}else{ui(NAMES[m.from]+' → '+NAMES[m.to],'The bomb is in the air…',null)}return}
+  if(m.t===T.ACK){if(m.to===S.me&&S.flight&&S.flight.hop===m.hop&&S.flight.to===m.from){var f=S.flight;S.flight=null;S.holder=m.from;S.hop=m.hop;btn.classList.remove('lit','hot');ring();
+      ui('Safe!',NAMES[m.from]+' caught it.','PHEW');beep(700,.12,.15,'sine');f.acked=true;f.ack&&f.ack(true)}
+    else{S.holder=m.from;ring();if(S.alive.indexOf(S.me)>=0)ui(NAMES[m.from]+' has the bomb','Get ready…','…')}return}
+  if(m.t===T.BOOM){if(S.out.indexOf(m.from)>=0)return;out(m.from);boomSound();flash(COLS[m.from]);afterBoom(m.to);if(m.to===S.me)setTimeout(function(){if(S.phase==='game'&&S.holder!==S.me)newRound(S.me)},3000)}
+}
+
+/* ---------- practice: 2 computer players that hear and speak through YOUR speaker+mic ---------- */
+function practicePacket(m){
+  if(m.t===T.THROW&&S.cpus.indexOf(m.to)>=0&&m.from===S.me){ // my throw was really heard by the mic
+    var key=m.from+':'+m.hop;send({t:T.ACK,from:m.to,to:S.me,hop:m.hop,fuse:0});if(S.caught[key])return;S.caught[key]=1;
+    if(S.flight&&S.flight.hop===m.hop){var f=S.flight;S.flight=null;S.holder=m.to;S.hop=m.hop;(S.cpuLast=S.cpuLast||{})[m.to]=S.me;btn.classList.remove('lit','hot');ring();ui('Safe!',NAMES[m.to]+' (computer) heard it.','PHEW');f.acked=true;f.ack&&f.ack(true);setTimeout(function(){cpuTurn(m.to)},600)}
+    return}
+  if(m.t===T.THROW&&m.to===S.me&&S.cpus.indexOf(m.from)>=0){var k2=m.from+':'+m.hop;if(S.caught[k2]){send({t:T.ACK,from:S.me,to:m.from,hop:m.hop,fuse:0});return}
+    S.caught[k2]=1;send({t:T.ACK,from:S.me,to:m.from,hop:m.hop,fuse:0});S.holder=S.me;S.hop=m.hop;S.lastFrom=m.from;if(S.cpuFl)S.cpuFl.ok=true;ring();
+    ui('CAUGHT! It\'s yours','Your mic heard '+NAMES[m.from]+'. Throw it back!','HOLD TO<br>THROW');btn.classList.add('lit');buzz(150);return}
+}
+async function cpuTurn(c){ // computer holds 1.5-4 s, then throws at you through the speaker
+  S.holder=c;ring();ui(NAMES[c]+' (computer) has it','It will throw at you. Your mic must hear it to catch.','…');
+  await new Promise(function(r){setTimeout(r,rnd(1500,4000))});
+  if(S.phase!=='game'||S.holder!==c)return;
+  var hop=(S.hop+1)&255,fl=S.cpuFl={ok:false};
+  for(var t=0;t<3&&!fl.ok&&S.holder===c;t++){ui(NAMES[c]+' throws at you!','Catching needs your mic to hear it…',null);
+    await send({t:T.THROW,from:c,to:S.me,hop:hop,fuse:1});await new Promise(function(r){setTimeout(r,700)})}
+  if(!fl.ok&&S.holder===c){ui(NAMES[c]+' fumbled!','Your mic didn\'t hear it. Too noisy?',null);setTimeout(function(){cpuTurn(c)},800)}
+}
+
+/* ---------- clock ---------- */
+setInterval(function(){
+  if(S.phase!=='game')return;
+  var h=S.holder,mine=h===S.me,cpu=S.practice&&S.cpus.indexOf(h)>=0;
+  if((mine||cpu)&&S.fuseEnd){var left=S.fuseEnd-now();
+    if(left<=0){S.fuseEnd=0;if(cycle){clearInterval(cycle);cycle=null}return explode(h)}
+    if(mine){btn.classList.toggle('hot',left<4000);var iv=left<3000?150:left<7000?350:700;
+      if(!IO.busy&&now()-(S.lastTick||0)>iv){S.lastTick=now();beep(700,.03,.12)}}}
+},50);
+})();
+</script>
+</body>
+</html>

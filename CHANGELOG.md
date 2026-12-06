@@ -7,3 +7,6 @@ All work was created during Minimalist Hack (submission period Dec 5 2026 19:00 
 - Addressed messages (type, from, to, hop, fuse, game id) so every phone can overhear but only the target catches.
 - Link test page (`linktest.html`): throw/ACK benchmark with retries, live mic level, results history and copy-out.
 - Simulated channel test (`test/sim.js`) and headless-Chrome end-to-end test with a fake mic (`test/e2e.js`).
+- Game (`index.html`, built from `src/game.html`): one-button lobby by sound, colour clash resolution, hidden fuse carried in each throw, throw only counts after the target's ACK, retries, "too noisy" failure, explosions, ghost jamming, revenge start, winner screen.
+- Practice mode: two computer players that throw and catch through your own speaker and mic.
+- Phone-flaw simulation (`test/devsim.js`) and a two-browser full-game test through a simulated room (`test/game2.js`).
