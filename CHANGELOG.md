@@ -11,3 +11,4 @@ All work was created during Minimalist Hack (submission period Dec 5 2026 19:00 
 - Practice mode: two computer players that throw and catch through your own speaker and mic.
 - Phone-flaw simulation (`test/devsim.js`) and a two-browser full-game test through a simulated room (`test/game2.js`).
 - Polished UI: 3D-shaded bomb with tilt (pointer/gyroscope), orbiting player orbs, aiming beam, fuse sparks, sound-wave rings on every chirp, throw/catch animations, explosion particles + shockwave + screen shake, win confetti, reduced-motion support.
+- Rooms: joining phones scan for nearby rooms by sound, are offered the closest one first (tap = next / new room, hold = join). Every packet carries the room id, so other groups' chirps are ignored. Three-browser test: two rooms side by side, one plays a full game while the other stays untouched.

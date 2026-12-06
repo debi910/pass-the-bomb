@@ -5,17 +5,21 @@ const sr = 48000;
 function room(s) { const y = new Float32Array(s.length + 9600); for (let i = 0; i < s.length; i++) { y[i] += 0.15 * s[i]; y[i + 4800] += 0.04 * s[i]; y[i + 9000] -= 0.02 * s[i]; } for (let i = 0; i < y.length; i++) y[i] += 0.01 * (Math.random() * 2 - 1); return Array.from(y); }
 (async () => {
   const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
-  const pages = [await b.newPage(), await b.newPage()];
-  for (const p of pages) { p.on('pageerror', e => console.log('PAGEERROR', e.message)); await p.goto('file://' + path.resolve('index.html') + '?test'); }
+  const pages = [await b.newPage(), await b.newPage(), await b.newPage()];
+  for (const p of pages) { p.on('pageerror', e => console.log('PAGEERROR', e.stack)); await p.goto('file://' + path.resolve('index.html') + '?test'); }
   // relay: every 100 ms move audio a page played into the other page's mic (plus silence filler)
   let stop = false;
-  (async () => { while (!stop) { for (let k = 0; k < 2; k++) { const out = await pages[k].evaluate(() => window.__ptb ? window.__ptb.out.splice(0) : []); for (const s of out) await pages[1 - k].evaluate(a => window.__ptb && window.__ptb.feed(a), room(s)); }
+  (async () => { while (!stop) { for (let k = 0; k < 3; k++) { const out = await pages[k].evaluate(() => window.__ptb ? window.__ptb.out.splice(0) : []); for (const s of out) for (let j = 0; j < 3; j++) if (j !== k) await pages[j].evaluate(a => window.__ptb && window.__ptb.feed(a), room(s)); }
       for (const p of pages) await p.evaluate(n => window.__ptb && window.__ptb.feed(new Array(n).fill(0).map(() => 0.005 * (Math.random() * 2 - 1))), 4800); await new Promise(r => setTimeout(r, 60)); } })();
-  const st = p => p.evaluate(() => { const S = window.__ptbState; return { phase: S.phase, me: S.me, holder: S.holder, alive: S.alive.slice(), msg: document.getElementById('msg').textContent }; });
+  const st = p => p.evaluate(() => { const S = window.__ptbState; return { room: document.getElementById('pillt').textContent, phase: S.phase, me: S.me, holder: S.holder, alive: S.alive.slice(), msg: document.getElementById('msg').textContent }; });
   const btn = async (p, ms) => { const bb = await p.locator('#btn').boundingBox(); await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await p.mouse.down(); await p.waitForTimeout(ms); await p.mouse.up(); };
-  await btn(pages[0], 50); await pages[0].waitForTimeout(300); await btn(pages[1], 50);
-  await pages[0].waitForTimeout(8000);
-  console.log('lobby', await st(pages[0]), await st(pages[1]));
+  await btn(pages[0], 50); await pages[0].waitForTimeout(9000); // A: no rooms heard -> creates room
+  await btn(pages[1], 50); await pages[0].waitForTimeout(9000); // B: hears A's room
+  console.log('B pick screen:', (await st(pages[1])).msg); await btn(pages[1], 1000); // hold = join A's room
+  await btn(pages[2], 50); await pages[0].waitForTimeout(9000); // C: hears the room
+  await btn(pages[2], 100); await pages[0].waitForTimeout(300); console.log('C option 2:', (await st(pages[2])).msg); await btn(pages[2], 1000); // tap = next (new room), hold = create
+  await pages[0].waitForTimeout(6000);
+  console.log('lobby', await st(pages[0]), await st(pages[1]), await st(pages[2]));
   await btn(pages[0], 1500); // hold to start
   await pages[0].waitForTimeout(3000);
   let a = await st(pages[0]), c = await st(pages[1]);
@@ -30,8 +34,8 @@ function room(s) { const y = new Float32Array(s.length + 9600); for (let i = 0; 
   }
   await pages[0].waitForTimeout(4000);
   a = await st(pages[0]); c = await st(pages[1]);
-  console.log('end', a, c, 'handoffs', handoffs);
+  const z = await st(pages[2]); console.log('end', a, c, 'C:', z, 'handoffs', handoffs);
   stop = true; await b.close();
-  const ok = a.phase === 'over' && c.phase === 'over' && handoffs >= 2;
+  const ok = a.phase === 'over' && c.phase === 'over' && handoffs >= 2 && z.phase === 'lobby' && z.room !== a.room;
   console.log(ok ? 'GAME E2E PASS' : 'GAME E2E FAIL'); process.exit(ok ? 0 : 1);
 })();

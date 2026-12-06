@@ -75,7 +75,7 @@ body.quake{animation:quake .5s}@keyframes quake{20%{transform:translate(-8px,6px
 'use strict';
 var COLS=['#ff5a1f','#ffd23f','#59d98e','#3fc1ff','#b388ff','#ff7eb6','#f3e9dc','#c9a27e'];
 var NAMES=['Orange','Yellow','Green','Blue','Violet','Pink','White','Tan'];
-var SYM=0.08,GID=0x5b,T=Modem.T,TEST=/[?&]test/.test(location.search);
+var SYM=0.08,GID=1+Math.floor(Math.random()*254),T=Modem.T,TEST=/[?&]test/.test(location.search);
 var $=function(i){return document.getElementById(i)},btn=$('btn');
 /* ---------- FX: canvas particles, sound waves, beams ---------- */
 var FX=(function(){
@@ -145,7 +145,7 @@ IO.play=function(s){return new Promise(function(res){
   var n=IO.ctx.createBufferSource(),g=IO.ctx.createGain();g.gain.value=0.8;n.buffer=b;n.connect(g);g.connect(IO.ctx.destination);n.onended=done;n.start();
 })};
 var q=Promise.resolve();
-function send(m){m.gid=GID;var s=Modem.encode(Modem.pack(m),IO.sr,{sym:SYM});q=q.then(function(){FX.wave(COLS[m.from],m.from===S.me||S.practice&&S.cpus.indexOf(m.from)<0?null:m.from,airMs());return IO.play(s)});return q}
+function send(m){if(m.gid==null)m.gid=GID;var s=Modem.encode(Modem.pack(m),IO.sr,{sym:SYM});q=q.then(function(){FX.wave(COLS[m.from],m.from===S.me||S.practice&&S.cpus.indexOf(m.from)<0?null:m.from,airMs());return IO.play(s)});return q}
 function beep(f,d,v,type){if(!IO.ctx)return;var o=IO.ctx.createOscillator(),g=IO.ctx.createGain(),t=IO.ctx.currentTime;o.type=type||'square';o.frequency.value=f;g.gain.setValueAtTime(v||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(IO.ctx.destination);o.start(t);o.stop(t+d)}
 function boomSound(){if(!IO.ctx)return;var c=IO.ctx,n=c.sampleRate*1.2|0,b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);var s=c.createBufferSource(),f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=900;s.buffer=b;s.connect(f);f.connect(c.destination);s.start()}
 function jam(on){ // ghosts: band noise over the data tones
@@ -165,8 +165,9 @@ function ring(){var r=$('orbit');r.innerHTML='';var ids=S.phase==='lobby'?lobbyI
     e.style.setProperty('--c',COLS[id]);e.style.left=(50+39*Math.cos(a))+'%';e.style.top=(50+45*Math.sin(a))+'%';
     e.innerHTML='<span>'+(id===S.me?'You':NAMES[id])+'</span>';r.appendChild(e);ORB[id]=e})}
 var ORB={};
+var GL=['★','◆','●','▲','■','✚'];function code(g){return GL[g%6]+GL[Math.floor(g/6)%6]+GL[Math.floor(g/36)%6]}
 function lobbyIds(){var t=now(),a=[S.me];for(var k in S.roster)if(t-S.roster[k]<15000&&+k!==S.me)a.push(+k);return a}
-function meCol(){document.documentElement.style.setProperty('--me',COLS[S.me]);$('pillt').textContent='You are '+NAMES[S.me]+' · offline'}
+function meCol(){document.documentElement.style.setProperty('--me',COLS[S.me]);$('pillt').textContent='Room '+code(GID)+' · you are '+NAMES[S.me]}
 function flash(c,big){var f=$('flash');f.style.background='radial-gradient(circle at 50% 55%,#fff,'+c+' 35%,transparent 75%)';f.style.transition='none';f.style.opacity=1;requestAnimationFrame(function(){f.style.transition='opacity .9s';f.style.opacity=0});
   if(big!==false){FX.boom(c);document.body.classList.remove('quake');void document.body.offsetWidth;document.body.classList.add('quake')}}
 
@@ -175,6 +176,7 @@ var downAt=0,holdTimer=null,cycle=null,target=-1,jamming=false;
 function down(e){if(e)e.preventDefault();downAt=now();btn.classList.add('press');FX.sparkle();
   if(S.phase==='intro')return join();
   if(S.phase==='over')return toLobby();
+  if(S.phase==='pick'){holdTimer=setTimeout(function(){holdTimer=null;S.phase='joining';makeRoom(roomOpts[pick])},700);btn.classList.add('lit');return}
   if(S.phase==='lobby'){ui(null,'Keep holding to light the fuse…');btn.classList.add('lit');holdTimer=setTimeout(start,1300);return}
   if(S.phase==='game'){
     if(S.alive.indexOf(S.me)<0){jamming=true;jam(true);ui(null,'Jamming! Your static blocks their throws.');return}
@@ -182,7 +184,7 @@ function down(e){if(e)e.preventDefault();downAt=now();btn.classList.add('press')
       cycle=setInterval(function(){k=(k+1)%opts.length;target=opts[k];showTarget();beep(500+100*k,.05,.08)},650)}
   }}
 function up(e){if(e)e.preventDefault();btn.classList.remove('press');
-  if(holdTimer){clearTimeout(holdTimer);holdTimer=null;btn.classList.remove('lit');if(S.phase==='lobby')lobbyUi()}
+  if(holdTimer){clearTimeout(holdTimer);holdTimer=null;btn.classList.remove('lit');if(S.phase==='lobby')lobbyUi();if(S.phase==='pick'){pick=(pick+1)%roomOpts.length;showPick()}}
   if(cycle){clearInterval(cycle);cycle=null;ring();throwTo(target)}
   if(jamming){jamming=false;jam(false);ui(null,'Hold to jam the next throw.')}}
 function showTarget(){document.documentElement.style.setProperty('--tgt',COLS[target]);ring();ui(null,'Let go to throw to '+NAMES[target],'<small>THROW TO</small>'+NAMES[target].toUpperCase())}
@@ -191,16 +193,29 @@ addEventListener('keydown',function(e){if(e.code==='Space'&&!e.repeat){down(e)}}
 
 /* ---------- lobby ---------- */
 var beacon=null;
+var ROOMS={},scanT0=0,firstRoom=0,pick=0,roomOpts=[];
 async function join(){
-  ui('Listening…','Allow the microphone. Sound is decoded on this phone and never recorded.','…');
+  ui('Starting…','Allow the microphone. Sound is decoded on this phone and never recorded.','…');
   try{await IO.init()}catch(err){ui('Microphone blocked','Allow the mic, then reload. ('+err.message+')','RELOAD');S.phase='over';return}
-  S.phase='joining';
-  setTimeout(function(){var used=lobbyIds();var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
-    S.me=free[Math.floor(Math.random()*free.length)];meCol();toLobby()},TEST?50:1500);
+  S.phase='scan';ROOMS={};scanT0=now();firstRoom=0;
+  ui('Looking for rooms…','Hold your phone right next to a friend\'s phone that is already in a room.','<small>LISTENING</small>…');btn.classList.add('lit');
+  var iv=setInterval(function(){var t=now();if((firstRoom&&t-firstRoom>1800)||t-scanT0>7000){clearInterval(iv);btn.classList.remove('lit');scanDone()}},200);
 }
+function scanDone(){roomOpts=Object.keys(ROOMS).map(Number).sort(function(a,b){return ROOMS[b].q-ROOMS[a].q});
+  if(!roomOpts.length)return makeRoom(GID);
+  roomOpts.push(-1);pick=0;S.phase='pick';showPick()}
+function showPick(){var g=roomOpts[pick];
+  if(g<0){ui('Start a new room?','Tap for the other rooms. Hold to start your own.','<small>HOLD TO</small>NEW ROOM');return}
+  var r=ROOMS[g];document.documentElement.style.setProperty('--me',COLS[r.host]);
+  ui('Join '+NAMES[r.host]+'\'s room '+code(g)+'?',(pick===0?'Closest room. ':'')+r.n+' player'+(r.n>1?'s':'')+' · tap for '+(roomOpts.length>2?'other rooms':'a new room')+', hold to join.','<small>HOLD TO</small>JOIN')}
+function makeRoom(g){GID=g<0?1+Math.floor(Math.random()*254):g;
+  var used=[];if(ROOMS[GID])used=ROOMS[GID].ids.slice();
+  var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
+  S.roster={};used.forEach(function(i){S.roster[i]=now()});
+  S.me=free[Math.floor(Math.random()*free.length)];meCol();toLobby()}
 function toLobby(){btn.classList.remove('dead');S.phase='lobby';S.holder=-1;S.out=[];S.practice=false;S.cpus=[];btn.classList.remove('hot','lit');lobbyUi();
-  if(!beacon)beacon=setInterval(function(){if(S.phase==='lobby'&&!IO.busy)send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:0})},rnd(3500,5500));
-  send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:0})}
+  if(!beacon)beacon=setInterval(function(){if(S.phase==='lobby'&&!IO.busy)send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:lobbyIds().length})},rnd(3000,4500));
+  send({t:T.JOIN,from:S.me,to:0,hop:NONCE,fuse:lobbyIds().length})}
 function lobbyUi(){var n=lobbyIds().length;ring();
   ui('You are '+NAMES[S.me],n>1?n+' phones linked by sound. Anyone: hold to light the fuse.':'Waiting for other phones… Alone? Hold to practise against 2 computer players through your own speaker and mic.','HOLD TO<br>'+(n>1?'START':'PRACTISE'))}
 
@@ -253,7 +268,10 @@ function afterBoom(next){
   setTimeout(function(){if(S.phase==='game'&&(next===S.me||S.practice))newRound(next);else if(S.phase==='game'){S.holder=next;S.fuseEnd=0;ring()}},3000)}
 
 /* ---------- packets ---------- */
-function onPacket(p){var m=Modem.unpack(p.bytes);if(m.gid!==GID)return;
+function onPacket(p){var m=Modem.unpack(p.bytes);
+  if(S.phase==='scan'||S.phase==='pick'){if(m.t===T.JOIN&&m.hop!==255){var r=ROOMS[m.gid]||(ROOMS[m.gid]={host:m.from,q:0,n:1,ids:[]});
+      if(p.q>r.q){r.q=p.q;r.host=m.from}r.n=Math.max(r.n,m.fuse||1);if(r.ids.indexOf(m.from)<0)r.ids.push(m.from);if(!firstRoom)firstRoom=now();if(S.phase==='pick')showPick()}return}
+  if(m.gid!==GID)return;
   if(S.practice)return practicePacket(m);
   if(m.from===S.me){ // another phone picked my colour: lower nonce moves
     if(m.t===T.JOIN&&S.phase==='lobby'&&m.hop!==255&&m.hop!==NONCE&&NONCE<m.hop){var used=lobbyIds().concat([S.me]);var free=[0,1,2,3,4,5,6,7].filter(function(i){return used.indexOf(i)<0});
